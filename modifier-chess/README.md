@@ -18,7 +18,9 @@ macOS installers).
 * **Host:** pick modifiers and your colour, then press *Host game*. The app
   listens on TCP port 50777 (changeable) and advertises itself on the LAN.
 * **Join:** double-click the host's game in the LAN list, or type the host's
-  IP and port and press *Join*.
+  IP and port and press *Join*. A pasted link works too.
+* **Join from a browser:** friends without the app open the link the host shares
+  (*Copy link*), such as `http://192.168.1.20:50777`. See Playing in a browser below.
 * **Against the computer:** choose *Computer* as the opponent and a level (Easy,
   Medium or Hard), then press *Play*. Nothing is opened to the network unless
   you also allow spectators.
@@ -39,6 +41,23 @@ menu. It applies to every screen, and the app remembers your choice.
 
 Moving: click a piece then a square, or drag it. Pawns promote to the piece
 chosen in the *Promote pawns to* box.
+
+## Playing in a browser
+
+The host's app also serves the game as a web page, on the same port. Whoever opens
+its address can join, or watch if spectators are allowed, on a computer or phone.
+Every modifier works, and so do replays.
+
+* It works wherever joining with the app would: on the same network, over the
+  internet if the port is open, or through Tailscale.
+* The connection isn't encrypted, just like between apps. Browsers may say "Not
+  secure", and Chrome asks before opening a page like this from the internet. Choose
+  *Continue to site*.
+* If a browser player's connection drops, for example because their phone locked
+  the screen, the game waits up to three minutes for them. The page reconnects by
+  itself, also after a reload. *Leave* ends the game at once, as in the apps.
+* Hosting needs the app. The [website](../site/) offers games against the computer
+  without it.
 
 ## Modifiers
 
@@ -183,3 +202,7 @@ stays available until a rematch starts or you leave the game, unless you save it
     modifier_chess/saves.py    ruleset and replay files
     modifier_chess/net.py      JSON-over-TCP connections, LAN discovery
     modifier_chess/gui.py      tkinter lobby and board
+    modifier_chess/webhost.py  serves the game to browsers
+    modifier_chess/bridge.py   what the touch interface can ask of the game code
+    modifier_chess/browser.py  games against the computer on the website
+    modifier_chess/web/        touch interface: Android, browsers and the website

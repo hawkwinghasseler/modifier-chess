@@ -4,10 +4,9 @@ The phone version of Modifier Chess. It plays against other phones and
 against the PC version, with the same modifiers.
 
 The rules, host and networking are the PC version's own Python files, copied
-from `../modifier-chess/modifier_chess` at build time. Only the touch
-interface is separate.
+from `../modifier-chess/modifier_chess` at build time. So is the touch
+interface (`web/` there), which browsers that join a game use as well.
 
-    app/src/main/assets/        the touch interface (HTML, CSS, JavaScript)
     app/src/main/python/mobile.py   connects the interface to the shared code
     app/src/main/java/          the Android window and keep-alive service
     dev/preview.py              runs the interface in a desktop browser

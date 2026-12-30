@@ -3,14 +3,22 @@ plugins {
     id "com.chaquo.python"
 }
 
-// The rules, server and networking come straight from the PC version, so both always match.
+// The rules, server, networking and touch interface come straight from the PC version, so both always match.
 def shared = layout.buildDirectory.dir("sharedPython")
 def copyShared = tasks.register("copySharedPython", Sync) {
     from(rootProject.file("../modifier-chess")) {
-        include "modifier_chess/*.py"
+        include "modifier_chess/*.py", "modifier_chess/web/*"
         exclude "**/gui.py", "**/theme.py", "**/__main__.py"
     }
     into shared
+}
+// The same interface twice: as assets for the app's own screen, and inside the Python
+// package for the browsers that join a game.
+def sharedWeb = layout.buildDirectory.dir("sharedWeb")
+def copyWeb = tasks.register("copySharedWeb", Sync) {
+    from rootProject.file("../modifier-chess/modifier_chess/web")
+    exclude "remote.js"
+    into sharedWeb
 }
 
 // The signing key is kept outside this project. MODIFIER_CHESS_SIGNING_DIR names the folder
@@ -29,8 +37,8 @@ android {
         applicationId "com.modifierchess.app"
         minSdk 24
         targetSdk 34
-        versionCode 13
-        versionName "1.12"
+        versionCode 14
+        versionName "1.13"
         ndk { abiFilters "arm64-v8a", "x86_64" }
     }
     signingConfigs {
@@ -44,6 +52,7 @@ android {
     buildTypes {
         release { if (signingFile) signingConfig signingConfigs.release }
     }
+    sourceSets { main { assets.srcDir sharedWeb } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
@@ -57,4 +66,5 @@ chaquopy {
 
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("PythonSources")) dependsOn copyShared
+    if (name.endsWith("Assets") || name.contains("Lint") || name.contains("lint")) dependsOn copyWeb
 }

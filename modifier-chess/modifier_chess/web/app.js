@@ -1,6 +1,8 @@
 'use strict';
-// Touch interface. All rules and networking live in Python (see mobile.py);
-// this file draws the state the host sends and passes taps back.
+// Touch interface, for three places: the Android app, the page that a host's app
+// serves to browsers, and the website. This file draws the state the host sends
+// and passes taps back. What it needs from outside goes through `Native`, which is
+// the Android app and mobile.py, remote.js, or site.js and browser.py.
 // Names and log lines come from the other player, so they are only ever
 // inserted as text, never as HTML.
 
@@ -47,14 +49,18 @@ const SPLIT_TEXT = {
   delayed_reveal: ['Delayed reveal', "This player only sees the opponent's move after making their own. A queen, rook or bishop that was just blocked captures the blocker. Any other move that has become impossible is refused, without showing why. " + UNWARNED],
 };
 
+// Which of the three this is: 'android', 'host' or 'site'.
+const APP = document.documentElement.dataset.app;
+
 let info, state = null, color = 'w', mods = {}, connected = false, hosting = false;
 let netInfo = '', external = '', addresses = [], markers = {}, armed = null, picking = false, selected = null, drag = null;
 // A replay swaps `state`, `color` and `markers` for a recorded step; `live` keeps the host's latest state.
 let live = null, replay = null, replaying = false, step = 0, viewer = 'w';
 // Spectators: `full` is the host's message holding all three views, `viewFrom` picks one of them.
 // `saved` means the replay came from a file, so there is no game behind it.
-let saved = false, spectating = false, full = null, viewFrom = 'all';
-let opponent = 'person', level = 'medium';
+// `reconnecting` is only for browsers, which get their seat back after a drop.
+let reconnecting = false, saved = false, spectating = false, full = null, viewFrom = 'all';
+let opponent = APP === 'site' ? 'computer' : 'person', level = 'medium';
 let hostColor = 'w', promo = 'Q', busy = false, lobbyTimer = 0;
 
 // ------------------------------------------------------------ small helpers
@@ -331,7 +337,7 @@ function showLobby() {
   clearInterval(lobbyTimer);
   Native.setPlaying(false);
   state = live = replay = null; replaying = false; connected = hosting = false; netInfo = external = ''; markers = {}; armed = selected = drag = null; picking = false; mods = {};
-  spectating = saved = false; full = null; viewFrom = 'all';
+  spectating = saved = reconnecting = false; full = null; viewFrom = 'all';
   $('game').hidden = true;
   $('lobby').hidden = false;
   shownGames = null;
@@ -355,10 +361,19 @@ function join(ip, port, watch) {
   call('join', { ip, port, watch, name: playerName() });
 }
 function joinByAddress(watch) {
-  const port = readPort('join-port'), ip = $('ip').value.trim();
+  if (APP === 'host') return void join('', 0, watch);
+  const text = $('ip').value.trim();
+  if (!text) return void tell(APP === 'site' ? "Enter the link or IP address the host shared."
+    : "Enter the host's IP address, or tap a game in the list.");
+  const at = readAddress(text);
+  if (!at) return void tell(BAD_ADDRESS);
+  if (APP === 'site') {
+    remember('ip', text);
+    return void location.assign(hostPage(at, watch, playerName()));
+  }
+  const { ip } = at, port = at.port || readPort('join-port');
   if (port === null) return;
-  if (!ip) return void tell("Enter the host's IP address, or tap a game in the list.");
-  remember('ip', ip);
+  remember('ip', text);
   join(ip, port, watch);
 }
 $('do-join').onclick = () => joinByAddress(false);
@@ -391,7 +406,14 @@ $('do-host').onclick = () => {
 
 // -------------------------------------------------------------------- files
 // Android asks where to save or what to open. An opened file comes back as an event.
-const saveFile = r => r.error ? void tell(r.error) : Native.saveFile(r.name, r.text);
+const saveFile = r => r.error ? void tell(r.error) : Native.saveFile ? Native.saveFile(r.name, r.text) : download(r.name, r.text);
+function download(name, text) {
+  const a = el('a');
+  a.download = name;
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
 $('save-ruleset').onclick = () => {
   if (positionOk()) saveFile(call('save_ruleset', { mods: chosenMods() }));
 };
@@ -456,6 +478,7 @@ function handle(m) {
     opened(m);
   } else if (m.type === 'connected') {
     connected = true;
+    reconnecting = false;
     $('error').textContent = '';
     showGame();
   } else if (m.type === 'welcome') {
@@ -491,6 +514,14 @@ function handle(m) {
   } else if (m.type === 'replay') {
     replay = m;
     render();
+  } else if (m.type === 'markers') {  // our own, after coming back
+    markers = m.markers;
+    render();
+  } else if (m.type === 'reconnecting') {
+    connected = false;
+    reconnecting = true;
+    drag = selected = null;
+    render();
   } else if (m.type === 'net_info') {
     netInfo = m.text;
     external = m.external;
@@ -498,7 +529,7 @@ function handle(m) {
   } else if (m.type === 'error') {
     $('error').textContent = m.msg || 'Error';
   } else if (m.type === 'disconnected') {
-    connected = false;
+    connected = reconnecting = false;
     const why = $('error').textContent;
     if (!state) {
       call('leave');
@@ -628,6 +659,7 @@ function spectatorText() {
     if (r.reason === 'disconnect') text = playerLabel(loser) + ' disconnected.';
     return text + (r.winner ? ` ${playerLabel(r.winner)} wins!` : '');
   }
+  if (reconnecting) return 'The connection was lost. Reconnecting…';
   if (!connected) return 'The connection to the host was lost.';
   if (s.phase === 'waiting') return 'Waiting for both players to join.';
   if (s.phase === 'setup')
@@ -643,8 +675,10 @@ function statusText() {
   if (replaying) return replayText();
   if (spectating) return spectatorText();
   if (s.phase === 'over') return resultText();
+  if (reconnecting) return 'The connection was lost. Reconnecting…';
   if (!connected) return 'The connection to the host was lost.';
-  if (s.phase === 'waiting') return 'Waiting for an opponent to join.';
+  if (s.phase === 'waiting') return APP === 'site' ? 'The computer is setting up…' : 'Waiting for an opponent to join.';
+  if ((s.away || []).some(c => c !== color)) return 'Your opponent lost the connection. The game is waiting for them to come back.';
   if (s.phase === 'setup') {
     if (!hasSetup()) return 'You have nothing to set up. Waiting for your opponent.';
     if (s.ready[color]) return 'You are ready. Waiting for your opponent.';
@@ -672,9 +706,12 @@ function drawPlayer(id, c) {
 }
 
 function inviteLines() {
-  const port = state.port;
+  const port = live.port;
   return addresses.length ? addresses.map(a => `${a} port ${port}`).join(' or ') : `port ${port}`;
 }
+// Opens the game in a browser. The apps' join box takes these too.
+const browserHint = () => addresses.length ? `Without the app, they can open ${inviteLinks()} in a browser. ` : '';
+const inviteLinks = () => addresses.map(a => `http://${a}:${live.port}`).join(' or ');
 
 function drawTray() {
   const on = !!mods.markers && !spectating && !replaying && state && state.phase !== 'over' && state.phase !== 'waiting';
@@ -705,7 +742,7 @@ function drawAudience() {
   $('audience-names').hidden = !names.length;
   $('audience-invite').hidden = !hosting || !s || s.phase === 'waiting';
   if (!$('audience-invite').hidden)
-    $('audience-text').textContent = `To watch on your network, pick this game from the list or watch ${inviteLines()}. ${netInfo}`;
+    $('audience-text').textContent = `To watch on your network, pick this game from the list or watch ${inviteLines()}. ${browserHint()}${netInfo}`;
 }
 
 function drawPanel() {
@@ -719,7 +756,7 @@ function drawPanel() {
   drawTray();
   $('invite').hidden = phase !== 'waiting' || !hosting;
   if (!$('invite').hidden)
-    $('invite-text').textContent = `On your network, they can pick your game from the list or join ${inviteLines()}. ${netInfo}`;
+    $('invite-text').textContent = `On your network, they can pick your game from the list or join ${inviteLines()}. ${browserHint()}${netInfo}`;
   $('ready').hidden = !(playing && phase === 'setup' && hasSetup());
   if (phase === 'setup') $('ready').textContent = s.ready[s.you] ? 'Not ready' : 'Ready';
   $('pick').hidden = !(playing && phase === 'setup' && mods.secret_king && mods.rearrange && !s.ready[s.you]);
@@ -935,8 +972,8 @@ $('pick').onclick = () => { picking = !picking; selected = null; render(); };
 $('rematch').onclick = () => send({ type: 'rematch' });
 $('resign').onclick = async () => { if (await ask('Resign this game?', 'Resign')) send({ type: 'resign' }); };
 $('leave').onclick = leave;
-$('share').onclick = $('audience-share').onclick = () => Native.share(`${live.phase === 'waiting' ? 'Join' : 'Watch'} my Modifier Chess game. On the same Wi-Fi: ${inviteLines()}.`
-  + (external ? ` From anywhere else: ${external}.` : ''));
+$('share').onclick = $('audience-share').onclick = () => Native.share(`${live.phase === 'waiting' ? 'Join' : 'Watch'} my Modifier Chess game in a browser or the app.`
+  + (addresses.length ? ` On the same Wi-Fi: ${inviteLinks()}` : ` On the same Wi-Fi: ${inviteLines()}`) + (external ? `\nFrom anywhere else: ${external}` : ''));
 
 async function leave() {
   const running = connected && !spectating && live && (live.phase === 'setup' || live.phase === 'playing');
@@ -968,6 +1005,13 @@ labelTheme();
 
 // -------------------------------------------------------------------- start
 info = call('info');
+if (APP === 'host') {
+  $('host-title').textContent = info.host ? `${info.host}'s game` : 'Modifier Chess';
+  $('host-note').textContent = !info.full ? 'Enter your name and join.' + (info.watch ? ' You can also just watch.' : '')
+    : info.watch ? 'This game already has two players, but you can watch.' : 'This game already has two players.';
+  $('do-watch').hidden = !info.watch;
+}
+$('ip').onkeydown = e => { if (e.key === 'Enter') joinByAddress(false); };
 $('name').value = recall('name', 'Player');
 $('name').oninput = () => remember('name', $('name').value);
 $('ip').value = recall('ip', '');
@@ -983,7 +1027,8 @@ segments('promo', () => promo, v => { promo = v; });
 position = recall('position', '');
 if (!/^[PNBRQKpnbrqk.]{64}$/.test(position)) position = info.standard;
 mirror = askPosition({}).mirrored;
-showTab('join');
+showTab(APP === 'site' ? 'host' : 'join');
+refreshOpponent();
 buildMods();
 const old = call('resume');
 if (old.active) {
@@ -998,4 +1043,7 @@ if (old.active) {
   else if (old.state) { state = live = old.state; color = state.you; mods = state.modifiers; }
   showGame();
 } else showLobby();
+// Coming from the website's join box, or back after the page was reloaded.
+const auto = Native.auto && Native.auto();
+if (auto) join('', 0, auto === 'watch');
 poll();

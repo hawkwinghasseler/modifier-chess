@@ -1,0 +1,6 @@
+{
+  "name": "modifier-chess-site",
+  "private": true,
+  "description": "Pins the version of Python-in-the-browser that the website uses",
+  "dependencies": { "pyodide": "314.0.8" }
+}

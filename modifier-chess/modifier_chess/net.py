@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import socket
 import threading
 import time
@@ -97,6 +98,16 @@ class NetClient:
     def close(self) -> None:
         if self.conn:
             self.conn.close()
+
+
+def read_address(text: str) -> Optional[Tuple[str, Optional[int]]]:
+    """What someone typed or pasted to join: "192.168.1.20", with ":50777" or
+    " port 50777", or the link for browsers. Like readAddress in web/join.js."""
+    m = re.fullmatch(r"(?:https?://)?(?:\[([0-9a-f:.]+)\]|([^\s:/?#@\[\]]+))"
+                     r"(?:(?::| +port +)(\d{1,5}))?(?:[/?#]\S*)?", text.strip(), re.I)
+    if not m or (m[3] and not 0 < int(m[3]) < 65536):
+        return None
+    return m[1] or m[2], int(m[3]) if m[3] else None
 
 
 def local_ip() -> str:
