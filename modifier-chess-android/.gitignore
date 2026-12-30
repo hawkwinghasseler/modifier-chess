@@ -1,0 +1,6 @@
+build/
+.gradle/
+local.properties
+release.jks
+signing.properties
+__pycache__/

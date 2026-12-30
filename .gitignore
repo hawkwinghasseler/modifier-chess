@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+.gradle/
+local.properties
+.idea/
+.vscode/
+
+# Android signing key: never commit
+*.jks
+*.keystore
+signing.properties
+
+# Built apps
+*.apk
+*.zip

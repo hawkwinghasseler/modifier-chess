@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'self'">
+<title>Modifier Chess</title>
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+</head>
+<body>
+
+<main id="lobby">
+  <div class="top"><h1>Modifier Chess</h1><button id="theme"></button></div>
+  <label class="field">Your name <input id="name" maxlength="24" autocomplete="off"></label>
+  <div class="tabs" role="tablist">
+    <button id="tab-join" role="tab">Join a game</button>
+    <button id="tab-host" role="tab">Host a game</button>
+  </div>
+
+  <section id="join">
+    <h2>Games on your network</h2>
+    <div id="games"></div>
+    <h2>Join by address</h2>
+    <label class="field">Host's IP <input id="ip" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
+    <label class="field">Port <input id="join-port" inputmode="numeric" maxlength="5"></label>
+    <div class="pair"><button id="do-join" class="primary">Join</button><button id="do-watch">Watch</button></div>
+    <h2>Replays</h2>
+    <p class="note">When a game ends, tap Save replay to keep it.</p>
+    <div class="pair files"><button id="load-replay">Open replay</button></div>
+  </section>
+
+  <section id="host" hidden>
+    <h2>Opponent</h2>
+    <div class="segments" id="opponent">
+      <button data-v="person">Another person</button><button data-v="computer">Computer</button>
+    </div>
+    <div id="level-row" hidden>
+      <h2>Difficulty</h2>
+      <div class="segments" id="level">
+        <button data-v="easy">Easy</button><button data-v="medium">Medium</button><button data-v="hard">Hard</button>
+      </div>
+    </div>
+    <h2>Play as</h2>
+    <div class="segments" id="color">
+      <button data-v="w">White</button><button data-v="b">Black</button><button data-v="random">Random</button>
+    </div>
+    <h2>Modifiers</h2>
+    <div class="segments" id="split">
+      <button data-v="same">Same for both</button><button data-v="split">Different</button>
+    </div>
+    <div class="pair files"><button id="save-ruleset">Save ruleset</button><button id="load-ruleset">Load ruleset</button></div>
+    <p id="ruleset-note" hidden></p>
+    <div id="mods"></div>
+    <h2>Spectators</h2>
+    <label class="check"><input type="checkbox" id="spectators">
+      <span><b>Allow spectators</b><small>Others can watch the game. They see everything, including hidden pieces.</small></span></label>
+    <div id="connection">
+    <h2>Connection</h2>
+    <label class="field">Port <input id="host-port" inputmode="numeric" maxlength="5"></label>
+    <label class="check"><input type="checkbox" id="upnp" checked>
+      <span><b>Open the port on my router</b><small>Lets friends join over the internet (UPnP). Works on Wi-Fi only.</small></span></label>
+    </div>
+    <button id="do-host" class="primary">Host game</button>
+  </section>
+</main>
+
+<main id="game" hidden>
+  <div class="boardside">
+    <div class="player" id="opp"></div>
+    <svg id="board" viewBox="0 0 800 800"></svg>
+    <div class="player" id="me"></div>
+  </div>
+  <div class="panel">
+    <div id="watching" hidden>You're watching. Show the board as seen by
+      <div class="segments" id="view">
+        <button data-v="all">Spectator</button><button data-v="w">White</button><button data-v="b">Black</button>
+      </div>
+    </div>
+    <p id="status"></p>
+    <p id="error" role="alert"></p>
+    <div id="replay" hidden>
+      <input type="range" id="scrub" min="0" step="1" aria-label="Step of the game">
+      <div class="steps">
+        <button id="step-first" aria-label="First step">|&lt;</button><button id="step-back" aria-label="Previous step">&lt;</button>
+        <button id="step-next" aria-label="Next step">&gt;</button><button id="step-last" aria-label="Last step">&gt;|</button>
+      </div>
+      <div class="row">As seen by<div class="segments small" id="viewer"></div></div>
+    </div>
+    <div id="tray" hidden></div>
+    <p id="tray-hint" hidden></p>
+    <div id="invite" hidden><p id="invite-text"></p><button id="share">Share address</button></div>
+    <button id="pick" hidden>Pick secret king</button>
+    <div id="buttons">
+      <button id="ready" class="primary">Ready</button>
+      <button id="open-replay">Watch replay</button>
+      <button id="save-replay">Save replay</button>
+      <button id="rematch" class="primary">Rematch</button>
+      <button id="resign">Resign</button>
+      <button id="leave">Leave</button>
+    </div>
+    <div class="row" id="promo-row">Promote pawns to
+      <div class="segments small" id="promo">
+        <button data-v="Q">Queen</button><button data-v="R">Rook</button><button data-v="B">Bishop</button><button data-v="N">Knight</button>
+      </div>
+    </div>
+    <details id="audience" hidden><summary id="audience-title"></summary><p id="audience-names"></p>
+      <div id="audience-invite"><p id="audience-text"></p><button id="audience-share">Share address</button></div></details>
+    <details><summary>Modifiers in this game</summary><div id="active-mods"></div></details>
+    <details open><summary>Moves</summary><ol id="log"></ol></details>
+  </div>
+</main>
+
+<div id="dialog" hidden><div class="box" role="dialog" aria-modal="true">
+  <p id="dialog-text"></p>
+  <div class="dialog-buttons"><button id="dialog-no">Cancel</button><button id="dialog-yes" class="primary">OK</button></div>
+</div></div>
+
+<script src="pieces.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

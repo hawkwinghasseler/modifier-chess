@@ -1,0 +1,60 @@
+plugins {
+    id "com.android.application"
+    id "com.chaquo.python"
+}
+
+// The rules, server and networking come straight from the PC version, so both always match.
+def shared = layout.buildDirectory.dir("sharedPython")
+def copyShared = tasks.register("copySharedPython", Sync) {
+    from(rootProject.file("../modifier-chess")) {
+        include "modifier_chess/*.py"
+        exclude "**/gui.py", "**/theme.py", "**/__main__.py"
+    }
+    into shared
+}
+
+// The signing key is kept outside this project. MODIFIER_CHESS_SIGNING_DIR names the folder
+// with release.jks and signing.properties. Updates only install over an earlier version when
+// they are signed with the same key. Without it, release builds come out unsigned.
+def signing = new Properties()
+def signingDir = System.getenv("MODIFIER_CHESS_SIGNING_DIR")
+def signingFile = signingDir ? new File(signingDir, "signing.properties") : null
+if (signingFile) signingFile.withInputStream { signing.load(it) }
+else logger.warn("MODIFIER_CHESS_SIGNING_DIR is not set: release builds will be unsigned.")
+
+android {
+    namespace "com.modifierchess.app"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.modifierchess.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 13
+        versionName "1.12"
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+    }
+    signingConfigs {
+        if (signingFile) release {
+            storeFile new File(signingDir, "release.jks")
+            storePassword signing.password
+            keyAlias "modifierchess"
+            keyPassword signing.password
+        }
+    }
+    buildTypes {
+        release { if (signingFile) signingConfig signingConfigs.release }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+chaquopy {
+    defaultConfig { version = "3.13" }
+    sourceSets { main { srcDir shared.get().asFile } }
+}
+
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("PythonSources")) dependsOn copyShared
+}
