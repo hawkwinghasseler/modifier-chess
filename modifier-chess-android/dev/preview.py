@@ -1,7 +1,7 @@
 """Run the phone interface in a desktop browser:  python dev/preview.py [port]
 
-For working on the interface without a phone. It serves the app's own assets
-and bridge, with a stand-in for the few functions Android provides.
+For working on the interface without a phone. It serves the shared interface
+and the app's bridge, with a stand-in for the few functions Android provides.
 """
 import pathlib
 import sys
@@ -9,6 +9,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+WEB = ROOT.parent / "modifier-chess/modifier_chess/web"
 sys.path[:0] = [str(ROOT / "app/src/main/python"), str(ROOT.parent / "modifier-chess")]
 import mobile  # noqa: E402
 
@@ -24,7 +25,7 @@ SHIM = """<script>window.Native = {
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a):
-        super().__init__(*a, directory=str(ROOT / "app/src/main/assets"))
+        super().__init__(*a, directory=str(WEB))
 
     def log_message(self, *a):
         pass
@@ -38,7 +39,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
-            html = (ROOT / "app/src/main/assets/index.html").read_text("utf-8")
+            html = (WEB / "index.html").read_text("utf-8")
             html = html.split("<meta http-equiv", 1)[0] + html.split("connect-src 'self'\">", 1)[1]
             self.reply(html.replace('<script src="pieces.js">', SHIM).encode(), "text/html; charset=utf-8")
         else:

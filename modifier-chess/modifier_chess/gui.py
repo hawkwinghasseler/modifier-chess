@@ -14,7 +14,7 @@ from .bot import LEVEL_LABELS, start_bot
 from . import position
 from .engine import BLACK, STANDARD_POSITION, WHITE, valid_position
 from .net import (DEFAULT_PORT, Beacon, Discovery, NetClient, beacon_payload,
-                  local_ip)
+                  local_ip, read_address)
 from .replay import FULL, Replay
 from .server import (MODIFIER_KEYS, MODIFIER_LABELS, NO_CHECK_KEYS, GameServer, needs_setup,
                      normalize_modifiers, ruleset_keys)
@@ -59,6 +59,7 @@ class App:
         self.upnp_results: "queue.Queue" = queue.Queue()
         self.mapping: Optional[upnp.PortMapping] = None
         self.net_info = ""
+        self.external = ""  # the link for the internet, once the router let us open the port
         self.frame: Optional[tk.Widget] = None
         self.position = STANDARD_POSITION  # the custom one, kept here so it survives a game
         self.show_menu()
@@ -74,7 +75,7 @@ class App:
         self.root.destroy()
 
     def leave_game(self) -> None:
-        self.net_info = ""
+        self.net_info = self.external = ""
         if self.mapping:
             mapping, self.mapping = self.mapping, None
             threading.Thread(target=mapping.close, daemon=True).start()
@@ -126,6 +127,8 @@ class App:
                     continue
                 self.mapping = mapping
                 self.net_info = text
+                if mapping and mapping.external_ip and not upnp.is_private_ip(mapping.external_ip):
+                    self.external = f"http://{mapping.external_ip}:{mapping.port}"
                 if isinstance(self.frame, GameFrame):
                     self.frame.show_net_info()
         except queue.Empty:
@@ -190,7 +193,8 @@ class App:
                         f"connections. Use Tailscale for internet play.")
             else:
                 text = (f"Internet play: port opened automatically. Friends outside your network "
-                        f"can join at {m.external_ip} port {port}.")
+                        f"can join at {m.external_ip} port {port}, or open "
+                        f"http://{m.external_ip}:{port} in a browser.")
             self.upnp_results.put((server, m, text))
 
         threading.Thread(target=work, daemon=True).start()
@@ -757,12 +761,17 @@ class MenuFrame(ttk.Frame):
                       self.spectators.get(), computer)
 
     def do_join(self, watch: bool = False) -> None:
-        port = self._port(self.join_port)
-        ip = self.ip.get().strip()
-        if port is None:
-            return
-        if not ip:
+        text = self.ip.get().strip()
+        if not text:
             messagebox.showerror("Missing IP", "Enter the host's IP address, or pick a game from the list.")
+            return
+        address = read_address(text)
+        if address is None:
+            messagebox.showerror("Not an address", "That doesn't look like an address. It should look like "
+                                                   "192.168.1.20 or http://192.168.1.20:50777.")
+            return
+        ip, port = address[0], address[1] or self._port(self.join_port)
+        if port is None:
             return
         self.app.join(self.name.get().strip(), ip, port, watch)
 
@@ -848,6 +857,12 @@ class GameFrame(ttk.Frame):
         self.error_lbl.pack(anchor="w")
         self.net_lbl = ttk.Label(side, text="", style="Info.TLabel", wraplength=290, justify="left")
         self.net_lbl.pack(anchor="w", pady=(4, 0))
+        self.links = ttk.Frame(side)
+        self.links.pack(anchor="w")
+        self.lan_link = ttk.Button(self.links, text="Copy link for this network", command=lambda:
+                                   self.copy_link(f"http://{local_ip()}:{self.app.server.port}"))
+        self.web_link = ttk.Button(self.links, text="Copy link for the internet",
+                                   command=lambda: self.copy_link(self.app.external))
         self.mods_lbl = ttk.Label(side, text="", style="Mods.TLabel", wraplength=290, justify="left")
         self.mods_lbl.pack(anchor="w", pady=(8, 8))
         self.starts_btn = ttk.Button(side, text="Show starting pieces", command=self.show_starts)
@@ -1123,8 +1138,25 @@ class GameFrame(ttk.Frame):
         lines = [self.app.net_info] if show and self.app.net_info else []
         if show and watchable and phase not in (None, "waiting"):
             lines.insert(0, f"Spectators on your network can pick your game from their LAN list, "
-                            f"or watch {local_ip()} port {self.app.server.port}.")
+                            f"or watch {local_ip()} port {self.app.server.port}. Without the app, "
+                            f"they can open http://{local_ip()}:{self.app.server.port} in a browser.")
         self.net_lbl.config(text="\n".join(lines))
+        # Against the computer alone, nobody else can connect.
+        inviting = show and (watchable or (phase == "waiting" and not self.app.bot))
+        for button, on in ((self.lan_link, inviting),
+                           (self.web_link, inviting and self.app.external)):
+            if on:
+                button.pack(anchor="w", pady=(4, 0))
+            else:
+                button.pack_forget()
+        if not inviting:  # an emptied frame would keep its size
+            self.links.config(height=1)
+
+    def copy_link(self, link: str) -> None:
+        """Friends open it in a browser, or paste it into the app's Join box."""
+        self.clipboard_clear()
+        self.clipboard_append(link)
+        self.net_lbl.config(text=f"Copied {link}")
 
     def name(self, color: str) -> str:
         n = (self.state or {}).get("names", {}).get(color) or ""
@@ -1181,7 +1213,8 @@ class GameFrame(ttk.Frame):
         elif phase == "waiting":
             ips = local_ip()
             text = (f"Waiting for an opponent.\nOn your network: they can pick your game from "
-                    f"their LAN list, or join {ips} port {s['port']}.")
+                    f"their LAN list, or join {ips} port {s['port']}.\n"
+                    f"Without the app: they can open http://{ips}:{s['port']} in a browser.")
         elif phase == "setup":
             if not needs_setup(self.mods):
                 text = "You have nothing to set up. Waiting for your opponent to finish their setup."
@@ -1205,6 +1238,8 @@ class GameFrame(ttk.Frame):
         elif phase == "playing":
             mine = s["turn"] == me
             text = "Your move." if mine else "Opponent's move."
+            if opp in s.get("away", ()):
+                text = "Your opponent lost the connection. The game is waiting for them to come back."
             if s.get("delayed"):
                 text += "  Their last move stays hidden until you make yours."
             if s["in_check"]:

@@ -2,6 +2,10 @@
 :root[data-theme=light] { color-scheme:light; --bg:#f6f2ec; --card:#fff; --line:#cbc2b6; --text:#2a2622; --dim:#665d53; --accent:#74a044; --error:#b3261e; --press:.92; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 [hidden] { display:none !important; }
+/* The Android app, the page a host serves and the website share index.html. */
+:root[data-app=android] [data-only]:not([data-only~=android]),
+:root[data-app=host] [data-only]:not([data-only~=host]),
+:root[data-app=site] [data-only]:not([data-only~=site]) { display:none !important; }
 html,body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 Roboto,system-ui,sans-serif; user-select:none; -webkit-user-select:none; }
 button,input { font:inherit; color:inherit; }
 button { min-height:48px; padding:8px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; }

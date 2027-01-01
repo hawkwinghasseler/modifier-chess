@@ -8,6 +8,9 @@ so hidden-identity modifiers cannot be defeated by reading network traffic.
 If the host allows spectators, a client can say {"type": "spectate"} instead
 of "hello". Spectators get the whole truth plus both players' own views, and
 nothing they send afterwards has any effect.
+
+Browsers can join too: see webhost.py. They reach the same port, and once
+connected they speak the same messages as the apps.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import socket
 import threading
 from typing import Dict, List, Optional
 
+from . import webhost
 from .engine import (BLACK, BOTH, KINDS, WHITE, Board, Move, home_ranks, other, sq_name,
                      valid_position)
 from .net import Connection
@@ -50,6 +54,9 @@ MODIFIER_LABELS = {
 }
 
 MAX_SPECTATORS = 4
+# How long a browser player's seat is kept after their connection drops. Phones
+# cut a web page off when the player switches apps or locks the screen.
+RETURN_SECONDS = 180
 # Three strikes: when something is hidden, a refused move tells you something,
 # so only this many are allowed in a turn: the last one costs you the turn.
 MAX_REFUSED = 3
@@ -141,7 +148,10 @@ class Spectator:
 
 
 class GameServer:
-    def __init__(self, port: int, modifiers: dict, host_color: str = WHITE,
+    """With port None it doesn't listen at all: whoever creates it brings the
+    players with `attach` (the website does, where there is no network)."""
+
+    def __init__(self, port: Optional[int], modifiers: dict, host_color: str = WHITE,
                  bind: str = "0.0.0.0", allow_spectators: bool = False) -> None:
         self.rules = normalize_rulesets(modifiers)
         # The custom starting position, or None for the standard one (see engine.py).
@@ -159,6 +169,9 @@ class GameServer:
         self.lock = threading.RLock()
         self.players: Dict[str, Optional[Connection]] = {WHITE: None, BLACK: None}
         self.names: Dict[str, str] = {WHITE: "", BLACK: ""}
+        # Browser players get a secret with which they can take their seat again.
+        self.returns: Dict[str, Optional[str]] = {WHITE: None, BLACK: None}
+        self.away: Dict[str, object] = {}  # colour -> marks this absence, while we wait
         self.phase = "waiting"
         self.board = Board.standard()
         self.ready = {WHITE: False, BLACK: False}
@@ -177,14 +190,18 @@ class GameServer:
         self.replay_msg: Optional[dict] = None  # set once the game is over
         # Guess markers, kept only so the replay can show them.
         self.markers: Dict[str, dict] = {WHITE: {}, BLACK: {}}
-        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.listener.bind((bind, port))
-        self.listener.listen(4)
-        self.port = self.listener.getsockname()[1]
         self._running = True
         self.holders: Dict[Connection, dict] = {}
         self.on_full = None  # callback when both seats are filled (update LAN beacon)
+        self.listener: Optional[socket.socket] = None
+        self.port = 0
+        if port is None:
+            return
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind((bind, port))
+        self.listener.listen(16)
+        self.port = self.listener.getsockname()[1]
         threading.Thread(target=self._accept_loop, daemon=True).start()
 
     # ---------------------------------------------------------- connections
@@ -194,17 +211,46 @@ class GameServer:
                 sock, _ = self.listener.accept()
             except OSError:
                 break
-            holder: dict = {}
-            conn = Connection(sock, lambda m, h=holder: self._on_message(h, m),
-                              lambda h=holder: self._on_close(h))
-            holder["conn"] = conn
-            holder["color"] = None
-            with self.lock:
-                self.holders[conn] = holder
-            conn.start()
+            threading.Thread(target=self._greet, args=(sock,), daemon=True).start()
+
+    def _greet(self, sock: socket.socket) -> None:
+        """An app and a browser both connect here; the first byte tells which it is."""
+        try:
+            sock.settimeout(30)  # both speak first, at once
+            first = sock.recv(1, socket.MSG_PEEK)
+            sock.settimeout(None)
+        except OSError:
+            first = b""
+        if first in webhost.HTTP_STARTS:
+            webhost.answer(sock, self)
+        elif not first or first == webhost.TLS_START:
+            # A browser trying https first. Hanging up at once makes it try http.
+            sock.close()
+        elif self._running:
+            self.attach(lambda got, gone: Connection(sock, got, gone)).start()
+
+    def attach(self, make, web: bool = False):
+        """Add a client. `make` is given what to call with each message and when
+        the connection is gone, and returns an object with send and close."""
+        holder: dict = {"color": None, "web": web}
+        conn = make(lambda m: self._on_message(holder, m), lambda: self._on_close(holder))
+        holder["conn"] = conn
+        with self.lock:
+            self.holders[conn] = holder
+        return conn
 
     def stop(self) -> None:
         self._running = False
+        if self.listener:
+            self._stop_listening()
+        with self.lock:
+            for c in self.players.values():
+                if c:
+                    c.close()
+            for w in self.spectators:
+                w.close()
+
+    def _stop_listening(self) -> None:
         try:
             # On Linux, close() alone doesn't wake the blocked accept().
             self.listener.shutdown(socket.SHUT_RDWR)
@@ -214,12 +260,6 @@ class GameServer:
             self.listener.close()
         except OSError:
             pass
-        with self.lock:
-            for c in self.players.values():
-                if c:
-                    c.close()
-            for w in self.spectators:
-                w.close()
 
     def _on_close(self, holder: dict) -> None:
         watcher = holder.get("spectator")
@@ -228,32 +268,81 @@ class GameServer:
                 watcher.close()
                 self.holders.pop(holder["conn"], None)
                 self.spectators.remove(watcher)
-                self._log(f"{watcher.name} stopped watching.")
-                self.new_lines -= 1  # not part of the game
+                self._note(f"{watcher.name} stopped watching.")
                 self._broadcast()
             return
-        color = holder.get("color")
-        if color is None:
-            return
         with self.lock:
-            if self.players.get(color) is not holder["conn"]:
+            self.holders.pop(holder["conn"], None)
+            color = holder.get("color")
+            if color is None or self.players.get(color) is not holder["conn"]:
                 return
             self.players[color] = None
             self.rematch[color] = False
-            opp = self.players[other(color)]
-            ended = self.phase in ("setup", "playing")
-            if ended:
-                self.phase = "over"
-                self.result = {"reason": "disconnect", "winner": other(color)}
-                self._log(f"{self._name(color)} disconnected.")
-                self._record()
-            elif self.phase == "waiting":
+            if self.phase in ("setup", "playing"):
+                if self.returns[color] and not holder.get("left") and self._running:
+                    self._wait_for(color)
+                else:
+                    self._forfeit(color)
+                return
+            if self.phase == "waiting":
                 self.names[color] = ""
-            if opp:
-                self._send_state(other(color))
-            self._send_spectators()
-            if ended:
-                self._send_replay()
+            self._broadcast()
+
+    def _forfeit(self, color: str) -> None:
+        """A player is gone for good, so the game is over."""
+        self.away.pop(color, None)
+        self.phase = "over"
+        self.result = {"reason": "disconnect", "winner": other(color)}
+        self._log(f"{self._name(color)} disconnected.")
+        self._record()
+        self._broadcast()
+        self._send_replay()
+
+    def _wait_for(self, color: str) -> None:
+        """A browser player's connection dropped: give them time to come back."""
+        absence = self.away[color] = object()
+        self._note(f"{self._name(color)} lost the connection. Waiting up to "
+                   f"{RETURN_SECONDS // 60} minutes for them to come back.")
+        self._broadcast()
+
+        def give_up() -> None:
+            with self.lock:
+                if self._running and self.away.get(color) is absence \
+                        and self.phase in ("setup", "playing"):
+                    self._forfeit(color)
+
+        timer = threading.Timer(RETURN_SECONDS, give_up)
+        timer.daemon = True
+        timer.start()
+
+    def _come_back(self, holder: dict, secret: str) -> None:
+        """A browser player reconnects, perhaps before we noticed they were gone."""
+        conn = holder["conn"]
+        color = next((c for c in BOTH if self.returns[c]
+                      and secrets.compare_digest(self.returns[c].encode(), secret.encode())), None)
+        if color is None:
+            conn.send({"type": "error", "msg": "The game you were in has ended."})
+            conn.close()
+            return
+        old, self.players[color] = self.players[color], conn
+        holder["color"] = color
+        if old:
+            old.close()
+        conn.send(self._welcome(color, holder))
+        if self.markers[color]:
+            conn.send({"type": "markers", "markers": self.markers[color]})
+        if self.away.pop(color, None):
+            self._note(f"{self._name(color)} is back.")
+        self._broadcast()
+        if self.phase == "over" and self.replay_msg:
+            conn.send(self.replay_msg)
+
+    def _welcome(self, color: str, holder: dict) -> dict:
+        msg = {"type": "welcome", "color": color, "modifiers": self.rules[color]}
+        if holder.get("web"):
+            self.returns[color] = self.returns[color] or secrets.token_hex(16)
+            msg["resume"] = self.returns[color]
+        return msg
 
     def _on_message(self, holder: dict, msg: dict) -> None:
         with self.lock:
@@ -276,6 +365,9 @@ class GameServer:
         if kind == "hello":
             if color is not None:
                 return
+            if holder.get("web") and msg.get("resume"):
+                self._come_back(holder, str(msg["resume"]))
+                return
             if msg.get("token") == self.host_token:
                 seat = self.host_color
             else:
@@ -288,7 +380,8 @@ class GameServer:
             holder["color"] = seat
             self.players[seat] = conn
             self.names[seat] = str(msg.get("name") or ("White" if seat == WHITE else "Black"))[:24]
-            conn.send({"type": "welcome", "color": seat, "modifiers": self.rules[seat]})
+            self.returns[seat] = None
+            conn.send(self._welcome(seat, holder))
             if all(self.players.values()):
                 self._log(f"{self.names[WHITE]} (White) vs {self.names[BLACK]} (Black)")
                 self._start_game()
@@ -297,6 +390,10 @@ class GameServer:
             self._broadcast()
             return
         if color is None:
+            return
+        if kind == "leave":  # a browser says so, or we'd wait for it to come back
+            holder["left"] = True
+            conn.close()
             return
         if kind == "setup_move" and self.phase == "setup" and self.rules[color]["rearrange"]:
             if not self.ready[color]:
@@ -350,10 +447,11 @@ class GameServer:
                 # Swap colours for the rematch.
                 self.players = {WHITE: self.players[BLACK], BLACK: self.players[WHITE]}
                 self.names = {WHITE: self.names[BLACK], BLACK: self.names[WHITE]}
+                self.returns = {WHITE: self.returns[BLACK], BLACK: self.returns[WHITE]}
                 self.host_color = other(self.host_color)
                 for c in (WHITE, BLACK):
                     self._holder_recolor(self.players[c], c)
-                    self.players[c].send({"type": "welcome", "color": c, "modifiers": self.rules[c]})
+                    self.players[c].send(self._welcome(c, self.holders[self.players[c]]))
                 self._log("Rematch! Colours swapped.")
                 self._start_game()
             else:
@@ -376,8 +474,7 @@ class GameServer:
         self.spectators.append(watcher)
         conn.send({"type": "welcome", "color": None, "spectator": True,
                    "modifiers": self.modifiers})
-        self._log(f"{watcher.name} is watching.")  # the players always get to know
-        self.new_lines -= 1  # not part of the game
+        self._note(f"{watcher.name} is watching.")  # the players always get to know
         self._broadcast()
         if self.replay_msg:
             watcher.show(self.replay_msg)
@@ -643,6 +740,11 @@ class GameServer:
         self.log = self.log[-300:]
         self.new_lines += 1
 
+    def _note(self, line: str) -> None:
+        """A log line about who is here, which isn't part of the game or its replay."""
+        self._log(line)
+        self.new_lines -= 1
+
     def visible(self, piece_color: str, viewer: str) -> bool:
         if self.phase == "over":
             return True
@@ -743,6 +845,7 @@ class GameServer:
             "fog": sorted(list(s) for s in fog) if fog is not None else None,
             "result": self.result,
             "ready": dict(self.ready),
+            "away": sorted(self.away),  # players whose connection dropped a moment ago
             "rematch": dict(self.rematch),
             "legal": legal,
             "log": log,

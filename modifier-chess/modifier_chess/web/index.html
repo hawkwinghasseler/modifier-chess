@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-app="android">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'self'">
 <title>Modifier Chess</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
 </head>
@@ -13,27 +14,38 @@
 <main id="lobby">
   <div class="top"><h1>Modifier Chess</h1><button id="theme"></button></div>
   <label class="field">Your name <input id="name" maxlength="24" autocomplete="off"></label>
-  <div class="tabs" role="tablist">
+  <div class="tabs" role="tablist" data-only="android site">
     <button id="tab-join" role="tab">Join a game</button>
     <button id="tab-host" role="tab">Host a game</button>
   </div>
 
   <section id="join">
-    <h2>Games on your network</h2>
-    <div id="games"></div>
-    <h2>Join by address</h2>
-    <label class="field">Host's IP <input id="ip" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
-    <label class="field">Port <input id="join-port" inputmode="numeric" maxlength="5"></label>
+    <div data-only="host"><h2 id="host-title"></h2><p class="note" id="host-note"></p></div>
+    <div data-only="android">
+      <h2>Games on your network</h2>
+      <div id="games"></div>
+    </div>
+    <div data-only="android site">
+      <h2>Join by address</h2>
+      <p class="note" data-only="site">Paste the link the host shared, or type their IP address. The host needs the PC or Android app, version 1.13 or newer.</p>
+      <label class="field"><span data-only="android">Host's IP or link</span><span data-only="site">Link or address</span> <input id="ip" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
+      <label class="field" data-only="android">Port <input id="join-port" inputmode="numeric" maxlength="5"></label>
+    </div>
     <div class="pair"><button id="do-join" class="primary">Join</button><button id="do-watch">Watch</button></div>
-    <h2>Replays</h2>
-    <p class="note">When a game ends, tap Save replay to keep it.</p>
-    <div class="pair files"><button id="load-replay">Open replay</button></div>
+    <p class="note" data-only="site">You'll move to a page on the host's own device, so your browser may warn that it isn't secure. The game isn't encrypted, so don't type anything private there. If the page doesn't open, the host may have closed the game, or their network may be blocking it.</p>
+    <div data-only="android site">
+      <h2>Replays</h2>
+      <p class="note">When a game ends, tap Save replay to keep it.</p>
+      <div class="pair files"><button id="load-replay">Open replay</button></div>
+    </div>
   </section>
 
   <section id="host" hidden>
-    <h2>Opponent</h2>
-    <div class="segments" id="opponent">
-      <button data-v="person">Another person</button><button data-v="computer">Computer</button>
+    <div data-only="android">
+      <h2>Opponent</h2>
+      <div class="segments" id="opponent">
+        <button data-v="person">Another person</button><button data-v="computer">Computer</button>
+      </div>
     </div>
     <div id="level-row" hidden>
       <h2>Difficulty</h2>
@@ -52,10 +64,10 @@
     <div class="pair files"><button id="save-ruleset">Save ruleset</button><button id="load-ruleset">Load ruleset</button></div>
     <p id="ruleset-note" hidden></p>
     <div id="mods"></div>
-    <h2>Spectators</h2>
-    <label class="check"><input type="checkbox" id="spectators">
+    <h2 data-only="android">Spectators</h2>
+    <label class="check" data-only="android"><input type="checkbox" id="spectators">
       <span><b>Allow spectators</b><small>Others can watch the game. They see everything, including hidden pieces.</small></span></label>
-    <div id="connection">
+    <div id="connection" data-only="android">
     <h2>Connection</h2>
     <label class="field">Port <input id="host-port" inputmode="numeric" maxlength="5"></label>
     <label class="check"><input type="checkbox" id="upnp" checked>
@@ -117,6 +129,7 @@
 </div></div>
 
 <script src="pieces.js"></script>
+<script src="join.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

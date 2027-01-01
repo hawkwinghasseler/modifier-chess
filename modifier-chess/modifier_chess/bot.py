@@ -487,11 +487,18 @@ class Bot:
 
     def __init__(self, port: int, level: str = "medium", host: str = "127.0.0.1",
                  pause: float = 0.7, seed: Optional[int] = None) -> None:
+        client = NetClient()
+        client.connect(host, port)
+        self.begin(client, level, pause, seed)
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def begin(self, client, level: str, pause: float = 0.7, seed: Optional[int] = None) -> None:
+        """Take a seat through `client`, which has send and an inbox like NetClient."""
         self.level = level if level in LEVELS else "medium"
         self.pause = pause
         self.rng = random.Random(seed)
-        self.client = NetClient()
-        self.client.connect(host, port)
+        self.client = client
         self.closed = False
         self.memory: Optional[Memory] = None
         self.state: Optional[dict] = None
@@ -502,29 +509,32 @@ class Bot:
         self.was_delayed = False
         self.setup_sent = False
         self.client.send({"type": "hello", "name": f"Computer ({LEVEL_LABELS[self.level]})"})
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
 
     def close(self) -> None:
         self.closed = True
         self.client.close()
 
     def _loop(self) -> None:
-        while not self.closed:
+        while not self.closed and self.catch_up(self.client.inbox.get()):
+            pass
+
+    def catch_up(self, msg: dict) -> bool:
+        """Take in this message and everything else that has arrived, and then
+        act. Returns False once the game is gone."""
+        while True:
+            kind = msg.get("type")
+            if kind == "disconnected":
+                return False
+            if kind == "state":
+                self.take(msg)
+            elif kind == "error":
+                self.refusal()
+            if self.client.inbox.empty():
+                break
             msg = self.client.inbox.get()
-            while True:  # catch up with everything that has arrived
-                kind = msg.get("type")
-                if kind == "disconnected":
-                    return
-                if kind == "state":
-                    self.take(msg)
-                elif kind == "error":
-                    self.refusal()
-                if self.client.inbox.empty():
-                    break
-                msg = self.client.inbox.get()
-            if self.state:
-                self.act()
+        if self.state:
+            self.act()
+        return True
 
     def refusal(self) -> None:
         """The error for a refused move arrives right after the new state."""
